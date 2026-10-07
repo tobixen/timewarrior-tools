@@ -487,9 +487,12 @@ def main():
 
         target_date = result['report_start']
 
-        # Check if the report spans multiple days
-        if result['report_end'] and result['report_start'].date() != result['report_end'].date():
-            print(f"Warning: Report spans multiple days ({result['report_start'].date()} - {result['report_end'].date()})")
+        # Check if the report spans multiple days.  The end is exclusive:
+        # :yesterday ends at the following midnight, which is not a second day.
+        report_end = result['report_end']
+        last_day = (report_end - datetime.timedelta(microseconds=1)).date() if report_end else None
+        if last_day and result['report_start'].date() < last_day:
+            print(f"Warning: Report spans multiple days ({result['report_start'].date()} - {last_day})")
             print(f"Using {target_date.date()} for diary entry")
 
         update_diary_with_lines(
