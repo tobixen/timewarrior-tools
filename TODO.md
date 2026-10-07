@@ -23,6 +23,6 @@
   Decide whether Total is wall-clock time; no test covers Total yet.
 * ~~`diary.py` warns "Report spans multiple days" for `:yesterday`, because
   `temp.report.end` is the following midnight.~~ (done: the end is treated as exclusive)
-* `aw-report.py` prints local times without a UTC offset in the
+* ~~`aw-report.py` prints local times without a UTC offset in the
   `timew track :adjust` hint and the `--edit` script, which is ambiguous in
-  the repeated hour when DST ends.
+  the repeated hour when DST ends.~~ (done: times carry their UTC offset)

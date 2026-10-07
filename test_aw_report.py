@@ -57,14 +57,14 @@ class TestUtcToLocalIso:
         expected_utc = datetime.datetime(2025, 1, 15, 12, 0, 0, tzinfo=tz.tzutc())
         assert dt == expected_utc
 
-
-class TestFormatLocalTime:
-    def test_returns_date_and_time(self):
-        result = aw_report.format_local_time("20250115T120000Z")
-        # Should be %FT%H:%M:%S format, e.g. 2025-01-15T13:00:00
-        assert "T" in result
-        assert result.count(":") == 2
-        assert result.startswith("2025-01-15")
+    def test_repeated_dst_hour_is_unambiguous(self):
+        """02:30 occurs twice in Oslo when DST ends; the offsets tell them apart."""
+        oslo = tz.gettz("Europe/Oslo")
+        with mock.patch.object(aw_report.tz, "tzlocal", return_value=oslo):
+            summer = aw_report.utc_to_local_iso("20251026T003000Z")
+            winter = aw_report.utc_to_local_iso("20251026T013000Z")
+        assert summer == "2025-10-26T02:30:00+02:00"
+        assert winter == "2025-10-26T02:30:00+01:00"
 
 
 class TestParseDuration:
@@ -326,6 +326,11 @@ class TestEditMode:
         script = mock_editor.call_args[0][0]
         assert "#!/bin/bash" in script
         assert "timew track :adjust" in script
+        track_line = next(l for l in script.splitlines() if l.startswith("timew track"))
+        start, _, end = track_line.split()[3:6]
+        for stamp, utc in ((start, "080000"), (end, "090000")):
+            expected = datetime.datetime.strptime(f"20250115T{utc}Z", "%Y%m%dT%H%M%SZ")
+            assert datetime.datetime.fromisoformat(stamp) == expected.replace(tzinfo=tz.tzutc())
         assert "# === work" in script
         assert "# activity data" in script
 

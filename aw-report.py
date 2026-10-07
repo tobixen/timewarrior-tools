@@ -199,18 +199,6 @@ def utc_to_local_iso(utc_str):
     return local_dt.isoformat()
 
 
-def format_local_time(utc_str):
-    """Convert a timewarrior UTC timestamp to a local datetime string.
-
-    Input:  '20250115T083000Z'
-    Output: '2025-01-15T09:30:00' (depending on local timezone)
-    """
-    dt = datetime.datetime.strptime(utc_str, DATEFORMAT)
-    dt = dt.replace(tzinfo=tz.tzutc())
-    local_dt = dt.astimezone(tz.tzlocal())
-    return local_dt.strftime("%FT%H:%M:%S")
-
-
 def run_editor_and_execute(script_content):
     """Write script to temp file, open editor, execute on save.
 
@@ -365,7 +353,8 @@ def main():
             continue
 
         tags_str = ", ".join(tags) if tags else "(no tags)"
-        time_str = f"{format_local_time(start)} - {format_local_time(end)}"
+        # With the UTC offset, so the repeated hour when DST ends is unambiguous.
+        time_str = f"{utc_to_local_iso(start)} - {utc_to_local_iso(end)}"
         duration_str = format_duration(duration_secs)
         # bash runs this line, so every tag must be quoted for it.
         tags_arg = " ".join(shlex.quote(t) for t in tags)
