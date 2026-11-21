@@ -31,6 +31,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     window events, `--aw-args` passes options through
   - `--edit` opens an editor on the matching `timew track :adjust` commands
     and runs them on save
+  - `--uncategorised` limits the report to intervals with no category tag
+    (one starting with `4`), as a worklist of what is left to categorise
 - Shell tab completion for `summarize.py`, `aw-report.py` and
   `timew-undo-check` when argcomplete is installed
 - `summarize.py`: `--min-duration` folds tags with little total time into a

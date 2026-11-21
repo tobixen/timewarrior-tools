@@ -52,6 +52,7 @@ A timewarrior report extension that shows, for every timewarrior interval, what
 | `--aw-args` | `AW_ARGS` | Extra arguments for `aw-export-timewarrior report` (one quoted string) |
 | `--min-duration` | `MIN_DURATION` | Skip intervals shorter than this (e.g. `5m`) |
 | `--min-event-duration` | `MIN_EVENT_DURATION` | Hide ActivityWatch events shorter than this (e.g. `2s`) |
+| `--uncategorised` | `UNCATEGORISED=1` | Worklist of the intervals still to be categorised: skip every interval carrying a category tag (one starting with `4`) |
 | `--edit` | `EDIT_MODE=1` | Open `$VISUAL`/`$EDITOR` on a script of `timew track :adjust` commands, one per interval with the activity as comments, and run it with `bash -e` on save.  Exits 1 if the editor or any command fails |
 
 With colour on, each interval is followed by the `timew track :adjust` command
@@ -63,6 +64,7 @@ that would overwrite it.
 timew report aw-report.py :yesterday
 aw-report.py --min-duration=5m --min-event-duration=2s :yesterday
 aw-report.py --edit :yesterday
+aw-report.py --uncategorised --edit :yesterday
 ```
 
 ### diary.py

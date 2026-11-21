@@ -33,6 +33,14 @@ except ImportError:
 
 DATEFORMAT = "%Y%m%dT%H%M%SZ"
 
+# Category tags start with "4": 4RL, 4BREAK, and the lower-case sub-categories.
+CATEGORY_PREFIX = "4"
+
+
+def is_categorised(tags):
+    """True if any of the tags is a category tag."""
+    return any(t.startswith(CATEGORY_PREFIX) for t in tags)
+
 
 def parse_args():
     """Parse command-line arguments."""
@@ -48,6 +56,7 @@ Examples:
   ./aw-report.py --min-duration=5m :yesterday
   ./aw-report.py --min-event-duration=2s :yesterday
   ./aw-report.py --edit :yesterday
+  ./aw-report.py --uncategorised --edit :yesterday
         """
     )
     parser.add_argument('--aw-args', metavar='ARGS', dest='aw_args',
@@ -58,6 +67,9 @@ Examples:
                         help='Hide AW window events shorter than this (e.g., 2s, 1m) — passed to aw-export-timewarrior report --min-duration')
     parser.add_argument('--edit', action='store_true', dest='edit',
                         help='Open editor with timew track commands, then execute on save')
+    parser.add_argument('--uncategorised', action='store_true', default=None,
+                        help='Worklist: only intervals carrying no category tag '
+                             '(a tag starting with "4")')
     parser.add_argument('timew_args', nargs='*', metavar='ARG',
                         help='Arguments to pass to timew (tags, date ranges, etc.)')
 
@@ -92,6 +104,8 @@ def reexec_via_timew(args):
         env['MIN_DURATION'] = args.min_duration
     if args.min_event_duration:
         env['MIN_EVENT_DURATION'] = args.min_event_duration
+    if args.uncategorised:
+        env['UNCATEGORISED'] = '1'
 
     script_name = os.path.basename(sys.argv[0])
     cmd = ['timew', 'report', script_name] + args.timew_args
@@ -318,6 +332,8 @@ def main():
             print(f"Invalid --min-event-duration value: {min_event_duration_str}", file=sys.stderr)
             sys.exit(1)
 
+    uncategorised = get_option('UNCATEGORISED', args, configuration) in (True, '1')
+
     if not intervals:
         print("No intervals found.")
         return
@@ -331,10 +347,15 @@ def main():
         script_lines.append("")
 
     skipped_count = 0
+    categorised_count = 0
     for i, interval in enumerate(intervals):
         start = interval.get("start")
         end = interval.get("end")
         tags = interval.get("tags", [])
+
+        if uncategorised and is_categorised(tags):
+            categorised_count += 1
+            continue
 
         if not start:
             if edit_mode:
@@ -378,15 +399,20 @@ def main():
                 print(f"\033[36m{track_cmd}\033[0m")
             print()
 
+    notes = []
+    if categorised_count:
+        notes.append(f"({categorised_count} interval(s) with a category tag skipped)")
+    if skipped_count:
+        notes.append(f"({skipped_count} interval(s) shorter than {min_duration_str} skipped)")
+
     if edit_mode:
-        if skipped_count:
-            script_lines.append(f"# ({skipped_count} interval(s) shorter than {min_duration_str} skipped)")
+        script_lines.extend(f"# {note}" for note in notes)
         script_content = "\n".join(script_lines) + "\n"
         if run_editor_and_execute(script_content) is False:
             sys.exit(1)
     else:
-        if skipped_count:
-            print(f"({skipped_count} interval(s) shorter than {min_duration_str} skipped)")
+        for note in notes:
+            print(note)
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 import datetime
 import io
 import json
+import os
 from unittest import mock
 
 import pytest
@@ -307,6 +308,78 @@ class TestMain:
         captured = capsys.readouterr().out
         assert "=== long" in captured
         assert "=== short" not in captured
+
+
+class TestUncategorised:
+    INTERVALS = [
+        {"start": "20250115T080000Z", "end": "20250115T090000Z", "tags": ["4RL", "rt"]},
+        {"start": "20250115T090000Z", "end": "20250115T093000Z", "tags": ["email"]},
+        {"start": "20250115T093000Z", "end": "20250115T094000Z", "tags": ["4break", "vg"]},
+        {"start": "20250115T100000Z", "end": "20250115T110000Z"},
+    ]
+
+    def run(self, argv, env=None):
+        # An UNCATEGORISED exported in the developer's shell must not leak in.
+        with mock.patch.dict("os.environ"):
+            os.environ.pop("UNCATEGORISED", None)
+            self._run(argv, env)
+
+    def _run(self, argv, env):
+        with mock.patch("sys.stdin", make_input(self.INTERVALS)):
+            with mock.patch("sys.argv", ["aw-report.py", *argv]):
+                with mock.patch.dict("os.environ", env or {}):
+                    aw_report.main()
+
+    @mock.patch.object(aw_report, "run_aw_report", return_value="data")
+    def test_only_intervals_without_a_category_tag(self, mock_aw, capsys):
+        self.run(["--uncategorised"])
+        captured = capsys.readouterr().out
+        assert "=== email" in captured
+        assert "=== (no tags)" in captured
+        assert "4RL" not in captured
+        assert "4break" not in captured
+        assert mock_aw.call_count == 2
+        assert "2 interval(s) with a category tag skipped" in captured
+
+    @mock.patch.object(aw_report, "run_aw_report", return_value="data")
+    def test_via_env(self, mock_aw, capsys):
+        self.run([], {"UNCATEGORISED": "1"})
+        assert mock_aw.call_count == 2
+
+    @mock.patch.object(aw_report, "run_aw_report", return_value="data")
+    def test_off_by_default(self, mock_aw, capsys):
+        self.run([])
+        assert mock_aw.call_count == 4
+
+    @mock.patch.object(aw_report, "run_aw_report", return_value="data")
+    def test_combines_with_min_duration(self, mock_aw, capsys):
+        self.run(["--uncategorised", "--min-duration=45m"])
+        captured = capsys.readouterr().out
+        assert "=== (no tags)" in captured
+        assert "=== email" not in captured
+        assert mock_aw.call_count == 1
+
+    @mock.patch.object(aw_report, "run_aw_report", return_value="data")
+    @mock.patch.object(aw_report, "run_editor_and_execute")
+    def test_edit_mode_lists_only_the_worklist(self, mock_editor, mock_aw):
+        with mock.patch("sys.stdin", make_input(self.INTERVALS)):
+            with mock.patch("sys.argv", ["aw-report.py", "--uncategorised"]):
+                with mock.patch.dict("os.environ", {"EDIT_MODE": "1"}):
+                    aw_report.main()
+        script = mock_editor.call_args[0][0]
+        assert "timew track :adjust" in script
+        assert script.count("timew track :adjust") == 2
+        assert "4RL" not in script
+        assert "# (2 interval(s) with a category tag skipped)" in script
+
+    def test_reexec_passes_it_on(self):
+        with mock.patch("sys.argv", ["aw-report.py", "--uncategorised", ":yesterday"]):
+            args = aw_report.parse_args()
+            with mock.patch("os.execvpe") as execvpe:
+                aw_report.reexec_via_timew(args)
+        cmd, env = execvpe.call_args[0][1], execvpe.call_args[0][2]
+        assert cmd == ["timew", "report", "aw-report.py", ":yesterday"]
+        assert env["UNCATEGORISED"] == "1"
 
 
 class TestEditMode:
