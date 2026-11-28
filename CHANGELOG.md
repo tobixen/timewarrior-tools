@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- `diary.py --update-diary` can be rerun safely: a diary section that already
+  has content is left alone instead of getting a second copy of the lines.  If
+  the new lines differ it warns and exits with status 3.  `--replace`
+  overwrites the section and `--append` keeps the old behaviour.  Needs a
+  diary-md with `write_section()`
+
 ### Fixed
 - `timew-change-tag`: No longer retags the wrong intervals when something else
   writes to timewarrior at the same time

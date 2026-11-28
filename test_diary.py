@@ -45,3 +45,104 @@ class TestMultipleDaysWarning:
         intervals = [{"start": start, "end": end, "tags": ["work"]}]
         update, out = run_update_diary(start, end, intervals, capsys)
         assert "Report spans multiple days (2025-01-15 - 2025-01-16)" in out
+
+
+def run_with_flags(flags, env=None):
+    start = local_midnight_utc(2025, 1, 15)
+    end = local_midnight_utc(2025, 1, 16)
+    header = f"temp.report.start: {start}\ntemp.report.end: {end}\n\n"
+    intervals = [{"start": start, "end": end, "tags": ["work"]}]
+    stream = io.StringIO(header + json.dumps(intervals))
+    argv = ["diary.py", "--tags=work", "--update-diary", *flags]
+    with mock.patch("sys.stdin", stream), mock.patch("sys.argv", argv), \
+            mock.patch.dict("os.environ", env or {}), \
+            mock.patch.object(diary, "update_diary_with_lines") as update:
+        diary.main()
+    return update.call_args.kwargs["mode"]
+
+
+class TestSectionMode:
+    def test_default_is_safe(self):
+        assert run_with_flags([]) == "safe"
+
+    def test_replace(self):
+        assert run_with_flags(["--replace"]) == "replace"
+
+    def test_append(self):
+        assert run_with_flags(["--append"]) == "append"
+
+    def test_append_and_replace_conflict(self):
+        import pytest
+        with pytest.raises(SystemExit):
+            run_with_flags(["--append", "--replace"])
+
+    def test_mode_survives_reexec_via_timew(self):
+        with mock.patch("sys.argv", ["diary.py", "--update-diary", "--replace", ":yesterday"]):
+            args = diary.parse_args()
+        with mock.patch("os.execvpe") as execvpe:
+            diary.reexec_via_timew(args)
+        env = execvpe.call_args[0][2]
+        assert env["DIARY_MODE"] == "replace"
+
+    def test_lines_written_in_one_go(self, tmp_path):
+        diary_file = tmp_path / "diary.md"
+        diary_file.write_text("## Monday 2025-01-13\n")
+        with mock.patch("diary_md.cli.update.write_section", return_value="changed") as write:
+            diary.update_diary_with_lines(["* a", "* b"], datetime.datetime(2025, 1, 13), "Time tracking",
+                                          diary_file, mode="replace")
+        write.assert_called_once_with(diary_file, datetime.datetime(2025, 1, 13), "Time tracking",
+                                      ["* a", "* b"], mode="replace", dry_run=False)
+
+    def test_conflict_exits_3(self, tmp_path, capsys):
+        import pytest
+        diary_file = tmp_path / "diary.md"
+        diary_file.write_text("## Monday 2025-01-13\n")
+        with mock.patch("diary_md.cli.update.write_section", return_value="conflict"), \
+                pytest.raises(SystemExit) as exc:
+            diary.update_diary_with_lines(["* a"], datetime.datetime(2025, 1, 13), "Time tracking", diary_file)
+        assert exc.value.code == diary.CONFLICT_EXIT == 3
+        # stdout, or timew reports the exit status as 255
+        assert "--replace" in capsys.readouterr().out
+
+    def test_unchanged_makes_no_commit(self, tmp_path):
+        diary_file = tmp_path / "diary.md"
+        diary_file.write_text("## Monday 2025-01-13\n")
+        with mock.patch("diary_md.cli.update.write_section", return_value="unchanged"), \
+                mock.patch("diary_md.git.git_commit") as commit:
+            diary.update_diary_with_lines(["* a"], datetime.datetime(2025, 1, 13), "Time tracking", diary_file,
+                                          commit=True)
+        commit.assert_not_called()
+
+    def test_mode_from_environment(self):
+        """The child of the timew re-exec gets the mode only through DIARY_MODE."""
+        assert run_with_flags([], env={"DIARY_MODE": "replace"}) == "replace"
+
+    def test_bad_mode_in_environment_is_refused(self):
+        import pytest
+        with pytest.raises(SystemExit) as exc:
+            run_with_flags([], env={"DIARY_MODE": "bogus"})
+        assert exc.value.code == 1
+
+    def test_dry_run_unchanged_would_not_commit(self, tmp_path, capsys):
+        diary_file = tmp_path / "diary.md"
+        diary_file.write_text("## Monday 2025-01-13\n")
+        with mock.patch("diary_md.cli.update.write_section", return_value="unchanged"):
+            diary.update_diary_with_lines(["* a"], datetime.datetime(2025, 1, 13), "Time tracking", diary_file,
+                                          dry_run=True, commit=True)
+        assert "Would commit" not in capsys.readouterr().out
+
+    def test_too_old_diary_md_is_named(self, capsys):
+        import builtins
+        import pytest
+        real_import = builtins.__import__
+
+        def old_diary_md(name, globals=None, locals=None, fromlist=(), level=0):
+            if name == "diary_md.cli.update" and "write_section" in (fromlist or ()):
+                raise ImportError("cannot import name 'write_section'")
+            return real_import(name, globals, locals, fromlist, level)
+
+        with mock.patch("builtins.__import__", old_diary_md), pytest.raises(SystemExit):
+            diary.update_diary_with_lines(["* a"], datetime.datetime(2025, 1, 13), "Time tracking", "/nonexistent")
+        err = capsys.readouterr().err
+        assert "too old" in err
+        assert "not installed" not in err

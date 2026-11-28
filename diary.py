@@ -45,6 +45,11 @@ Diary update (requires diary-md package):
   ./diary.py --tags="work" --update-diary --section=time --dry-run :yesterday
   ./diary.py --tags="work" --update-diary --diary-file=~/my-diary.md :yesterday
   ./diary.py --tags="work" --update-diary --commit :yesterday
+  ./diary.py --tags="work" --update-diary --replace :yesterday   # rerun after fixing intervals
+
+A rerun of --update-diary does not touch a section that already has content,
+and warns (exit status 3) if the new lines differ; --replace overwrites it,
+--append adds to it.
         """
     )
     parser.add_argument('--tags', '--tags-wanted', metavar='TAGS', dest='tags',
@@ -57,6 +62,13 @@ Diary update (requires diary-md package):
                         help='Diary file path (default: ~/solveig/diary-{year}.md)')
     parser.add_argument('--section', '-s',
                         help='Diary section name (default: timewarrior)')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--append', action='store_const', const='append', dest='diary_mode',
+                      help='Add the lines to the diary section even if it already has content')
+    mode.add_argument('--replace', action='store_const', const='replace', dest='diary_mode',
+                      help='Throw out whatever is in the diary section and write the lines '
+                           '(default: leave a section that already has content alone, '
+                           'and warn if it differs)')
     parser.add_argument('--dry-run', '-n', action='store_true', dest='dry_run',
                         help='Show what would be done without modifying files')
     parser.add_argument('--commit', action='store_true',
@@ -143,6 +155,8 @@ def reexec_via_timew(args):
         env['DIARY_FILE'] = args.diary_file
     if args.section:
         env['DIARY_SECTION'] = args.section
+    if args.diary_mode:
+        env['DIARY_MODE'] = args.diary_mode
     if args.dry_run:
         env['DIARY_DRY_RUN'] = '1'
     if args.commit:
@@ -388,6 +402,11 @@ def get_diary_options(args, configuration):
 
     section = get_option('DIARY_SECTION', args, configuration) or 'timewarrior'
 
+    mode = get_option('DIARY_MODE', args, configuration) or 'safe'
+    if mode not in ('safe', 'append', 'replace'):
+        print(f"Error: DIARY_MODE must be safe, append or replace, not {mode!r}", file=sys.stderr)
+        sys.exit(1)
+
     dry_run = get_option('DIARY_DRY_RUN', args, configuration)
     if isinstance(dry_run, str):
         dry_run = dry_run == '1'
@@ -404,13 +423,20 @@ def get_diary_options(args, configuration):
         'update_diary': update_diary,
         'diary_file': diary_file,
         'section': section,
+        'mode': mode,
         'dry_run': dry_run,
         'commit': commit,
         'push': push,
     }
 
 
-def update_diary_with_lines(lines, target_date, section, diary_file=None, dry_run=False, commit=False, push=False):
+# Exit status when the diary section already holds other content and was left
+# alone (no --replace/--append), so a caller can offer the --replace rerun.
+CONFLICT_EXIT = 3
+
+
+def update_diary_with_lines(lines, target_date, section, diary_file=None, dry_run=False, commit=False, push=False,
+                            mode='safe'):
     """Update diary with timewarrior lines using diary-md package.
 
     Uses lazy loading - diary_md is only imported when this function is called.
@@ -423,15 +449,23 @@ def update_diary_with_lines(lines, target_date, section, diary_file=None, dry_ru
         dry_run: If True, show what would be done without modifying
         commit: If True, git commit after updating
         push: If True, git push after committing
+        mode: 'safe' leaves a section that already has content alone (warning
+            if it differs), 'append' adds to it, 'replace' overwrites it
     """
     from pathlib import Path
 
     try:
-        from diary_md.cli.update import update_diary, get_diary_file
-        from diary_md.git import git_commit, git_push
+        import diary_md  # noqa: F401
     except ImportError:
         print("Error: diary-md package is not installed.", file=sys.stderr)
         print("Install it with: pip install diary-md", file=sys.stderr)
+        sys.exit(1)
+    try:
+        from diary_md.cli.update import write_section, get_diary_file
+        from diary_md.git import git_commit, git_push
+    except ImportError as e:
+        print(f"Error: the installed diary-md is too old ({e}).", file=sys.stderr)
+        print("Upgrade it: pip install --upgrade diary-md", file=sys.stderr)
         sys.exit(1)
 
     if diary_file:
@@ -439,20 +473,25 @@ def update_diary_with_lines(lines, target_date, section, diary_file=None, dry_ru
     else:
         diary_file = get_diary_file()
 
-    for line in lines:
-        update_diary(diary_file, target_date, section, line, dry_run)
+    result = write_section(diary_file, target_date, section, list(lines), mode=mode, dry_run=dry_run)
+    if result == 'conflict':
+        # On stdout: timew turns the exit status of an extension that printed
+        # nothing there into 255, and callers need to see the 3.
+        print("Rerun with --replace to overwrite the section, or --append to add to it.")
+        sys.exit(CONFLICT_EXIT)
+    changed = result == 'changed'
 
     # Git operations
     if dry_run:
-        if commit or push:
+        if changed and (commit or push):
             print("Would commit changes")
-        if push:
+        if changed and push:
             print("Would push to remote")
     else:
         if push:
             commit = True  # --push implies --commit
 
-        if commit:
+        if commit and changed:
             message = f"Add {target_date.strftime('%Y-%m-%d')} {section}"
             if git_commit(diary_file.parent, [diary_file], message):
                 if push:
@@ -503,6 +542,7 @@ def main():
             diary_opts['dry_run'],
             diary_opts['commit'],
             diary_opts['push'],
+            mode=diary_opts['mode'],
         )
     else:
         # Just print the output
