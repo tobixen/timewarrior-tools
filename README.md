@@ -76,7 +76,8 @@ A timewarrior report extension for diary-style time summaries. Shows time spent 
 | Option | Env Var | Description |
 |--------|---------|-------------|
 | `--tags`, `--tags-wanted` | `TAGS_WANTED` | Tags to track (comma-separated), others shown as UNACCOUNTED |
-| `--pretty-alias` | `PRETTY_ALIAS` | Map tag to display name (repeatable, format: `tag:Alias`) |
+| `--pretty-alias` | `PRETTY_ALIAS` | Map tag to display name (repeatable, format: `tag:Alias`). A tag with a colon in it works when it is in `--tags`: `dinner:fish:Fish dinner` |
+| `--prettify` | `DIARY_PRETTIFY=1` | Show tags without an alias nicely: `boat_work` as `Boat work` |
 
 **Usage:**
 

@@ -56,6 +56,9 @@ and warns (exit status 3) if the new lines differ; --replace overwrites it,
                         help='Tags to track (comma-separated), others shown as UNACCOUNTED')
     parser.add_argument('--pretty-alias', metavar='TAG:ALIAS', action='append', dest='aliases',
                         help='Display alias for a tag (can be repeated)')
+    parser.add_argument('--prettify', action='store_true',
+                        help='Show tags without an alias with blanks for underscores and a '
+                             'capital first letter')
     parser.add_argument('--update-diary', action='store_true', dest='update_diary',
                         help='Inject output into diary (requires diary-md package)')
     parser.add_argument('--diary-file', metavar='PATH', dest='diary_file',
@@ -105,6 +108,10 @@ def get_option(name, args, configuration):
         # Boolean option - only return if explicitly True
         if getattr(args, 'update_diary', False):
             return True
+    elif name == 'DIARY_PRETTIFY':
+        # Boolean option - only return if explicitly True
+        if getattr(args, 'prettify', False):
+            return True
     elif name == 'DIARY_FILE':
         arg_value = getattr(args, 'diary_file', None)
         if arg_value is not None:
@@ -149,6 +156,8 @@ def reexec_via_timew(args):
     if args.aliases:
         # Pass as JSON to support any characters in aliases
         env['PRETTY_ALIAS'] = json.dumps(args.aliases)
+    if args.prettify:
+        env['DIARY_PRETTIFY'] = '1'
     if args.update_diary:
         env['DIARY_UPDATE'] = '1'
     if args.diary_file:
@@ -182,11 +191,18 @@ def format_seconds(seconds):
     return "{:9.1f}h".format(hours)
 
 
-def parse_aliases(alias_str):
+def prettify(tag):
+    """boat_work -> Boat work; the case of the rest is kept (visit_IKEA -> Visit IKEA)."""
+    pretty = tag.replace("_", " ").strip()
+    return pretty[:1].upper() + pretty[1:]
+
+
+def parse_aliases(alias_str, tags=()):
     """Parse alias string into a dict mapping tag -> display name.
 
     Format: JSON array of "tag:alias" strings, e.g. ["tag1:Alias 1", "tag2:Alias, two"]
-    Split on first : so aliases can contain colons.
+    Split after the longest of `tags` (the --tags list) that starts the string,
+    as a tag can contain colons, else on the first : so aliases can too.
     """
     aliases = {}
     if not alias_str:
@@ -194,7 +210,9 @@ def parse_aliases(alias_str):
     pairs = json.loads(alias_str)
     for pair in pairs:
         if ':' in pair:
-            tag, alias = pair.split(':', 1)
+            known = [tag for tag in tags if tag and pair.startswith(tag + ':')]
+            length = len(max(known, key=len)) if known else pair.index(':')
+            tag, alias = pair[:length], pair[length + 1:]
             aliases[tag.strip()] = alias.strip()
     return aliases
 
@@ -230,10 +248,6 @@ def calculate_totals(input_stream, args):
         else:
             body += line
 
-    # Get pretty aliases
-    alias_str = get_option('PRETTY_ALIAS', args, configuration)
-    aliases = parse_aliases(alias_str)
-
     # Get tags option - tags with aliases are automatically wanted
     tags_str = get_option('TAGS_WANTED', args, configuration)
     if tags_str:
@@ -241,8 +255,14 @@ def calculate_totals(input_stream, args):
     else:
         TAGS_WANTED = set()
 
+    alias_str = get_option('PRETTY_ALIAS', args, configuration)
+    aliases = parse_aliases(alias_str, TAGS_WANTED)
+
     # Add aliased tags to wanted tags
     TAGS_WANTED.update(aliases.keys())
+
+    if get_option('DIARY_PRETTIFY', args, configuration) in (True, '1'):
+        aliases = {tag: prettify(tag) for tag in TAGS_WANTED} | aliases
 
     if not TAGS_WANTED:
         return {

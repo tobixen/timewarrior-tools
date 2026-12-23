@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- `diary.py --prettify`: shows tags without an alias with blanks for underscores
+  and a capital first letter
+- `diary.py --pretty-alias` works for tags with a colon: `dinner:fish:Fish dinner`
+  names the tag `dinner:fish` when that is in `--tags`
+
 ### Changed
 - `diary.py --update-diary` can be rerun safely: a diary section that already
   has content is left alone instead of getting a second copy of the lines.  If

@@ -4,6 +4,7 @@ import datetime
 import importlib
 import io
 import json
+import os
 from unittest import mock
 
 from dateutil import tz
@@ -146,3 +147,56 @@ class TestSectionMode:
         err = capsys.readouterr().err
         assert "too old" in err
         assert "not installed" not in err
+
+
+def report(argv, tags, env=None):
+    """The diary lines for one interval per tag in `tags`, an hour each; the caller's own diary settings are left out."""
+    start, end = local_midnight_utc(2025, 1, 15), local_midnight_utc(2025, 1, 16)
+    intervals = [{"start": "20250115T100000Z", "end": "20250115T110000Z", "tags": [t]} for t in tags]
+    header = f"temp.report.start: {start}\ntemp.report.end: {end}\n\n"
+    own = ("TAGS_WANTED", "PRETTY_ALIAS", "DIARY_PRETTIFY")
+    env = {k: v for k, v in os.environ.items() if k not in own} | (env or {})
+    with mock.patch("sys.argv", ["diary.py", *argv]), mock.patch.dict("os.environ", env, clear=True):
+        args = diary.parse_args()
+        result = diary.calculate_totals(io.StringIO(header + json.dumps(intervals)), args)
+    return [line[2:].split("  ")[0] for line in result["diary_lines"]]
+
+
+class TestAliasOfTagWithColon:
+    def test_tag_from_the_tags_list(self):
+        argv = ["--tags=dinner:fish", "--pretty-alias=dinner:fish:Fish dinner"]
+        assert report(argv, ["dinner:fish"]) == ["Fish dinner"]
+
+    def test_longest_tag_wins(self):
+        argv = ["--tags=dinner,dinner:fish", "--pretty-alias=dinner:fish:Fish dinner",
+                "--pretty-alias=dinner:Other dinner"]
+        assert sorted(report(argv, ["dinner", "dinner:fish"])) == ["Fish dinner", "Other dinner"]
+
+    def test_alias_with_a_colon_still_works(self):
+        assert report(["--pretty-alias=work:Work: paid"], ["work"]) == ["Work: paid"]
+
+
+class TestPrettify:
+    def test_underscores_and_capital(self):
+        assert report(["--tags=boat_work", "--prettify"], ["boat_work"]) == ["Boat work"]
+
+    def test_the_rest_of_the_case_is_kept(self):
+        assert report(["--tags=visit_IKEA", "--prettify"], ["visit_IKEA"]) == ["Visit IKEA"]
+
+    def test_alias_goes_first(self):
+        argv = ["--tags=boat_work", "--prettify", "--pretty-alias=boat_work:Solveig"]
+        assert report(argv, ["boat_work"]) == ["Solveig"]
+
+    def test_off_by_default(self):
+        assert report(["--tags=boat_work"], ["boat_work"]) == ["boat_work"]
+
+    def test_from_environment(self):
+        assert report(["--tags=boat_work"], ["boat_work"], {"DIARY_PRETTIFY": "1"}) == ["Boat work"]
+        assert report(["--tags=boat_work"], ["boat_work"], {"DIARY_PRETTIFY": "0"}) == ["boat_work"]
+
+    def test_passed_on_to_timew(self):
+        with mock.patch("sys.argv", ["diary.py", "--tags=work", "--prettify"]):
+            args = diary.parse_args()
+        with mock.patch("os.execvpe") as execvpe:
+            diary.reexec_via_timew(args)
+        assert execvpe.call_args[0][2]["DIARY_PRETTIFY"] == "1"
